@@ -1,6 +1,6 @@
 # Move Raid Manager Changelog
 
-## Unreleased
+## v2.3.6
 
 - Updated for World of Warcraft: Midnight (12.1.7).
 

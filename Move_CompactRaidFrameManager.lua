@@ -578,7 +578,7 @@ local MoveRM_TALL_CLASSIC = 175;
 local MoveRM_TALL_FOREVER = 319;
 
 -- Forever is the 1.60.x family (interface 16000..19999). GetBuildInfo's 4th
--- return is the interface number on every flavor (12.1.5 = 120105, 1.15.9 =
+-- return is the interface number on every flavor (12.1.7 = 120107, 1.15.9 =
 -- 11509, 2.5.6 = 20506, 5.5.4 = 50504), so this split does not depend on a
 -- localized version string or on WOW_PROJECT_ID (Forever reports CLASSIC).
 local MoveRM_IS_FOREVER;

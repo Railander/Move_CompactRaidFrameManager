@@ -1,5 +1,9 @@
 # Move Raid Manager Changelog
 
+## Unreleased
+
+- Updated for World of Warcraft: Midnight (12.1.7).
+
 ## v2.3.5
 - Fixed: the yellow move-mode preview now matches the real party-leader panel height (it was 1 px too tall on Midnight, and 20 px too tall on the classic versions). Raid leader and assist layouts are taller than that preview, so park those with a manual margin.
 - Fixed: Forever now previews its own party-leader panel height (319 px, because that client hides its difficulty row) instead of Midnight's 359 px, so the yellow preview no longer overshoots by 40 px. Midnight keeps 359 px and the classic versions 175 px.

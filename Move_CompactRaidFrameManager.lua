@@ -447,10 +447,12 @@ end
 -- effective scale (at scale 1 this divides by 1).
 local function MoveRM_CursorY()
 	local _, cy = GetCursorPosition();
-	if cy == nil then
+	local s = UIParent:GetEffectiveScale();
+	if cy == nil or not s or s <= 0
+		or not (MoveRM_IsFinite(cy) and MoveRM_IsFinite(s)) then
 		return nil;
 	end
-	return cy / UIParent:GetEffectiveScale();
+	return cy / s;
 end
 
 -- Best-effort OnUpdate detach on our own input frame: always safe.
@@ -523,10 +525,10 @@ MoveRM_BeginDrag = function(self)
 	-- db.y already IS the anchor's Y in UI units, so the grab is exact
 	-- and the manager cannot jump by a single pixel, whatever the scale
 	local cy = MoveRM_CursorY();
-	if cy == nil then
-		return; -- cursor unreadable: refuse the grab without touching anything
-	end
 	local _, ph = UIParent:GetSize();
+	if cy == nil or ph == nil or not MoveRM_IsFinite(ph) then
+		return; -- cursor or parent height unreadable: refuse the grab
+	end
 	MoveRM_grabDY = cy - (ph + db.y);
 	MoveRM_moveDragging = true;
 	if MoveRM_moveInput then
@@ -683,15 +685,15 @@ MoveRM_DragUpdate = function()
 		return;
 	end
 	local cy = MoveRM_CursorY();
-	if cy == nil then
-		-- cursor unreadable mid-drag: end the gesture without persisting
-		-- anything further (db keeps the last good spot)
+	local _, ph = UIParent:GetSize();
+	if cy == nil or ph == nil or not MoveRM_IsFinite(ph) then
+		-- cursor or parent height unreadable mid-drag: end the gesture
+		-- without persisting anything further (db keeps the last good spot)
 		MoveRM_moveDragging = false;
 		MoveRM_DetachDrag();
 		return;
 	end
-	local _, ph = UIParent:GetSize();
-	db.y = MoveRM_Round2(cy - MoveRM_grabDY - ph);
+	db.y = math.max(-MAX_COORD, math.min(MAX_COORD, MoveRM_Round2(cy - MoveRM_grabDY - ph)));
 	MoveRM_ApplyPosition(); -- re-asserts over the stock re-anchor
 	MoveRM_SyncMoveBox();
 	if refreshWindow then
@@ -827,9 +829,18 @@ local function MoveRM_MakeEditBox(parent, width, maxLetters, point, relativeTo, 
 		end
 	end);
 	box:SetScript("OnEnterPressed", function(self)
+		local text = self:GetText(); -- read before ClearFocus (OnEditFocusLost reverts)
 		self:ClearFocus();
 		if db then
-			onEnter(self:GetText()); -- GetText reads are safe
+			onEnter(text); -- GetText reads are safe
+		end
+		if refreshWindow then
+			refreshWindow();
+		end
+	end);
+	box:SetScript("OnEditFocusLost", function()
+		if refreshWindow then
+			refreshWindow(); -- click-away reverts invalid or unsubmitted edits
 		end
 	end);
 	return box;
@@ -852,7 +863,15 @@ local function MoveRM_BuildWindow()
 		if db then
 			local pw, ph = UIParent:GetSize();
 			local cx, cy = self:GetCenter();
-			db.win = { x = MoveRM_Round2(cx - pw / 2), y = MoveRM_Round2(cy - ph / 2) };
+			if pw == nil or ph == nil or cx == nil or cy == nil then
+				return;
+			end
+			local wx = MoveRM_Round2(cx - pw / 2);
+			local wy = MoveRM_Round2(cy - ph / 2);
+			if not (MoveRM_IsFinite(wx) and MoveRM_IsFinite(wy)) then
+				return; -- unreadable geometry: keep the last good slot
+			end
+			db.win = { x = wx, y = wy };
 			self:ClearAllPoints();
 			self:SetPoint("CENTER", UIParent, "CENTER", db.win.x, db.win.y);
 		end
@@ -933,8 +952,9 @@ local function MoveRM_BuildWindow()
 			return;
 		end
 		-- own frames throughout: every write below serves, marked or not.
-		if tonumber(options.yBox:GetText()) ~= db.y then
-			options.yBox:SetText(tostring(db.y));
+		local yText = tostring(db.y);
+		if options.yBox:GetText() ~= yText then
+			options.yBox:SetText(yText);
 		end
 		if options.hideBtn and db.hide then
 			options.hideBtn:SetText(HIDES[db.hide]);
@@ -956,6 +976,10 @@ local function MoveRM_BuildWindow()
 		end
 	end);
 	options:SetScript("OnHide", function(self)
+		-- closing with the coordinate box focused must hand the keyboard back
+		if options.yBox then
+			options.yBox:ClearFocus();
+		end
 		-- hidden mid-move (close button or the slash toggle): finish the move
 		-- so the spot is saved instead of leaving StartMoving dangling
 		if self.moving then

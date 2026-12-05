@@ -1,5 +1,10 @@
 # Move Raid Manager Changelog
 
+## v2.3.7
+
+- Fixed: dragging the raid manager or its configuration window when the UI scale or frame size is temporarily unreadable can no longer send it off screen or outside the allowed coordinate range.
+- Fixed: clicking out of the Y box mid-edit now restores the saved coordinate instead of leaving unapplied text behind, and closing the configuration window releases keyboard focus from the Y box.
+
 ## v2.3.6
 
 - Updated for World of Warcraft: Midnight (12.1.7).

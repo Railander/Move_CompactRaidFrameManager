@@ -1,5 +1,11 @@
 # Move Raid Manager Changelog
 
+## v2.3.8
+
+- Fixed: hiding the raid manager while dragging it now cleanly ends the drag instead of leaving it active.
+- Fixed: `/moverm reset` now stops any active configuration-window drag before re-centering.
+- Fixed: out-of-range saved coordinates or window positions can no longer persist across sessions.
+
 ## v2.3.7
 
 - Fixed: dragging the raid manager or its configuration window when the UI scale or frame size is temporarily unreadable can no longer send it off screen or outside the allowed coordinate range.

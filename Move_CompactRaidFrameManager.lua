@@ -100,7 +100,11 @@ end
 -- NaN and the infinities are numbers (not nil), so a corrupt save can carry
 -- one into SetPoint or the Y box; heal them like any other bad coordinate.
 local function MoveRM_IsFinite(v)
-	return v == v and v ~= math.huge and v ~= -math.huge;
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge;
+end
+
+local function MoveRM_ValidCoord(v)
+	return MoveRM_IsFinite(v) and v >= -MAX_COORD and v <= MAX_COORD;
 end
 
 local db; -- alias for the Move_CompactRaidFrameManager SavedVariables table, set on ADDON_LOADED
@@ -112,6 +116,7 @@ local options, refreshWindow; -- config window and its refresher, built below
 local MoveRM_stateLoaded = false; -- db backfilled (pure Lua, always runs)
 local MoveRM_addonLoadedSeen = false; -- our own ADDON_LOADED consumed (no re-subscribe after)
 local MoveRM_hooksInstalled = false; -- post-hooks attempted once (HookScript chains)
+local MoveRM_worldHooked = false; -- WorldFrame click-away hook installed once
 local MoveRM_captured = false; -- stock captured once (recapturing would adopt our moves)
 local MoveRM_moveModeOn = false; -- move mode: the green box + drag input are shown
 local MoveRM_moveDragging = false; -- a drag gesture is in flight (OnUpdate early-returns without it)
@@ -163,7 +168,8 @@ end
 -- by EnsureInit, which only sets it once the strata read lands (nil stock
 -- would poison reset, so a nil read simply retries next init).
 local function MoveRM_CaptureStock()
-	stockY = MoveRM_Round2(select(5, MoveRM_ManagerAnchor()) or -140);
+	local rawY = select(5, MoveRM_ManagerAnchor());
+	stockY = MoveRM_Round2(MoveRM_IsFinite(rawY) and rawY or -140);
 	stockStrata = manager:GetFrameStrata();
 	containerStrata = container:GetFrameStrata();
 	-- resolve the stock strata to a picker index (LOW on classic, MEDIUM on
@@ -219,6 +225,8 @@ end
 -- is the only visible sliver.
 -- A nil read means the engine refused to answer: propagate nil (never
 -- coerce here) so the caller can fail visible.
+local MoveRM_TOGGLE_BUTTON_KEYS = { "toggleButton", "toggleButtonBack", "toggleButtonForward" };
+
 local function MoveRM_IsHovering()
 	local m = manager:IsMouseOver();
 	if m == nil then
@@ -227,7 +235,7 @@ local function MoveRM_IsHovering()
 	if m then
 		return true;
 	end
-	for _, key in ipairs({ "toggleButton", "toggleButtonBack", "toggleButtonForward" }) do
+	for _, key in ipairs(MoveRM_TOGGLE_BUTTON_KEYS) do
 		local button = manager[key];
 		if button then
 			local b = button:IsMouseOver();
@@ -354,9 +362,14 @@ local function MoveRM_Reset()
 	end
 	MoveRM_ApplyPosition(); -- restores the game's own placement
 	MoveRM_ApplyFade();
-	-- note: reset touches values only -- the window stays open and move mode
-	-- stays on (the box follows the reset spot through refreshWindow below)
+	-- note: reset touches values only -- the window stays open, move mode
+	-- stays on (the box follows the reset spot through refreshWindow below),
+	-- and a manager drag in flight keeps going (cursor truth wins)
 	if options then
+		if options.moving then
+			options.moving = false;
+			options:StopMovingOrSizing();
+		end
 		options:ClearAllPoints();
 		options:SetPoint("CENTER", UIParent, "CENTER", 0, 0);
 	end
@@ -382,7 +395,7 @@ local function MoveRM_Sanitize(dbt)
 		dbt.y = stockY;
 	end
 	dbt.y = tonumber(dbt.y) or stockY;
-	if dbt.y < -MAX_COORD or dbt.y > MAX_COORD or not MoveRM_IsFinite(dbt.y) then
+	if not MoveRM_ValidCoord(dbt.y) then
 		dbt.y = stockY; -- range or NaN/inf: a corrupt coordinate
 	end
 	dbt.y = MoveRM_Round2(dbt.y); -- heal float32 layout drift from older saves
@@ -419,10 +432,10 @@ local function MoveRM_Sanitize(dbt)
 	end
 	dbt.win.x = MoveRM_Round2(tonumber(dbt.win.x) or 0);
 	dbt.win.y = MoveRM_Round2(tonumber(dbt.win.y) or 0);
-	if not MoveRM_IsFinite(dbt.win.x) then
-		dbt.win.x = 0; -- NaN/inf window position: center, like a corrupt value
+	if not MoveRM_ValidCoord(dbt.win.x) then
+		dbt.win.x = 0; -- range or NaN/inf window position: center, like a corrupt value
 	end
-	if not MoveRM_IsFinite(dbt.win.y) then
+	if not MoveRM_ValidCoord(dbt.win.y) then
 		dbt.win.y = 0;
 	end
 end
@@ -497,6 +510,12 @@ local function MoveRM_MakeDragInput(name)
 			MoveRM_EndDrag(self);
 		end
 	end);
+	input:SetScript("OnHide", function()
+		if MoveRM_moveDragging then
+			MoveRM_moveDragging = false;
+			MoveRM_DetachDrag();
+		end
+	end);
 	input:Hide();
 	return input;
 end
@@ -505,11 +524,15 @@ local function MoveRM_BuildMoveUI()
 	if MoveRM_moveBox then
 		return;
 	end
-	MoveRM_moveBox = MoveRM_MakeBox("Move_CompactRaidFrameManagerMoveBox", 0, 1, 0);
-	MoveRM_moveInput = MoveRM_MakeDragInput("Move_CompactRaidFrameManagerMoveInput");
+	local box = MoveRM_MakeBox("Move_CompactRaidFrameManagerMoveBox", 0, 1, 0);
+	local input = MoveRM_MakeDragInput("Move_CompactRaidFrameManagerMoveInput");
 	-- the tall-version ghost (see SyncMoveBox): yellow, with its own input
-	MoveRM_moveGhost = MoveRM_MakeBox("Move_CompactRaidFrameManagerMoveGhost", 1, 1, 0);
-	MoveRM_moveGhostInput = MoveRM_MakeDragInput("Move_CompactRaidFrameManagerMoveGhostInput");
+	local ghost = MoveRM_MakeBox("Move_CompactRaidFrameManagerMoveGhost", 1, 1, 0);
+	local ghostInput = MoveRM_MakeDragInput("Move_CompactRaidFrameManagerMoveGhostInput");
+	MoveRM_moveBox = box;
+	MoveRM_moveInput = input;
+	MoveRM_moveGhost = ghost;
+	MoveRM_moveGhostInput = ghostInput;
 end
 
 -- Shared drag endpoints: the move input AND the toggle-strip buttons both
@@ -532,7 +555,7 @@ MoveRM_BeginDrag = function(self)
 	MoveRM_grabDY = cy - (ph + db.y);
 	MoveRM_moveDragging = true;
 	if MoveRM_moveInput then
-		MoveRM_moveInput:SetScript("OnUpdate", function() MoveRM_DragUpdate(); end);
+		MoveRM_moveInput:SetScript("OnUpdate", MoveRM_DragUpdate);
 	end
 end
 
@@ -609,7 +632,7 @@ MoveRM_SyncMoveBox = function()
 		return false;
 	end
 	local w, h = manager:GetSize();
-	if w == nil or h == nil then
+	if not (MoveRM_IsFinite(w) and MoveRM_IsFinite(h) and w > 0 and h > 0) then
 		return false;
 	end
 	MoveRM_moveBox:ClearAllPoints();
@@ -896,7 +919,8 @@ local function MoveRM_BuildWindow()
 			self:StartMoving(); -- own frame: always servable
 		end
 	end);
-	if WorldFrame then
+	if WorldFrame and not MoveRM_worldHooked then
+		MoveRM_worldHooked = true;
 		WorldFrame:HookScript("OnMouseUp", function()
 			if options and options:IsShown() and options.yBox then
 				options.yBox:ClearFocus();
@@ -935,12 +959,9 @@ local function MoveRM_BuildWindow()
 	-- is vertically centered by point semantics
 	options.yBox = MoveRM_MakeEditBox(options, 80, 9, "TOPLEFT", options, "TOPLEFT", MoveRM_CONTROL_X, -44, function(v)
 		v = tonumber(v);
-		if v and v >= -MAX_COORD and v <= MAX_COORD then
+		if v and MoveRM_ValidCoord(v) then
 			db.y = MoveRM_Round2(v);
 			MoveRM_ApplyPosition(); -- db already correct, frame follows
-		end
-		if refreshWindow then
-			refreshWindow(); -- rejected input reverts visibly instead of lingering
 		end
 	end);
 	-- the Y label carries the extra nudge gap, so its right edge lands with
@@ -1048,24 +1069,31 @@ end
 
 local function MoveRM_BuildPicker(spec)
 	-- build into a local: SetupMenu is the fallible step (missing menu
-	-- system), and publishing only on success lets EnsureInit fall back to
-	-- the cycling button instead of leaving a dead dropdown behind
+	-- system). Wire SetupMenu BEFORE styling/creating the label and hide on
+	-- failure so a fallback button never inherits an orphaned visible dropdown
+	-- or duplicate label underneath it.
 	local btn = CreateFrame("DropdownButton", nil, options, "WowStyle1DropdownTemplate");
-	MoveRM_StyleDropdown(btn, spec.label, spec.rowTop, spec.labels);
-	btn:SetupMenu(function(_, rootDescription)
-		if not db then
-			return;
-		end
-		for i, text in ipairs(spec.labels) do
-			rootDescription:CreateRadio(text,
-				function(data)
-					return spec.get() == data;
-				end,
-				function(data)
-					MoveRM_PickerChanged(spec, data);
-				end, i);
-		end
+	local ok, err = pcall(function()
+		btn:SetupMenu(function(_, rootDescription)
+			if not db then
+				return;
+			end
+			for i, text in ipairs(spec.labels) do
+				rootDescription:CreateRadio(text,
+					function(data)
+						return spec.get() == data;
+					end,
+					function(data)
+						MoveRM_PickerChanged(spec, data);
+					end, i);
+			end
+		end);
 	end);
+	if not ok then
+		pcall(function() btn:Hide(); end);
+		error(err);
+	end
+	MoveRM_StyleDropdown(btn, spec.label, spec.rowTop, spec.labels);
 	options[spec.key] = btn;
 end
 
@@ -1172,6 +1200,12 @@ local function MoveRM_InstallHooks()
 	-- a child, so hovering it fires the manager's Leave while the cursor is
 	-- still on the visible area.
 	manager:HookScript("OnShow", function() MoveRM_ApplyFade(); end);
+	manager:HookScript("OnHide", function()
+		if MoveRM_moveDragging then
+			MoveRM_moveDragging = false;
+			MoveRM_DetachDrag();
+		end
+	end);
 	manager:HookScript("OnEnter", function() MoveRM_ApplyFade(true); end);
 	manager:HookScript("OnLeave", function() MoveRM_ApplyFade(); end);
 	-- the manager body itself initiates drags too: the move input above it
@@ -1192,9 +1226,15 @@ local function MoveRM_InstallHooks()
 			MoveRM_EndDrag(self);
 		end
 	end);
-	for _, key in ipairs({ "toggleButton", "toggleButtonBack", "toggleButtonForward" }) do
+	for _, key in ipairs(MoveRM_TOGGLE_BUTTON_KEYS) do
 		local button = manager[key];
 		if button then
+		button:HookScript("OnHide", function()
+			if MoveRM_moveDragging then
+				MoveRM_moveDragging = false;
+				MoveRM_DetachDrag();
+			end
+		end);
 		button:HookScript("OnClick", function()
 			MoveRM_ApplyPosition();
 			MoveRM_ApplyFade();

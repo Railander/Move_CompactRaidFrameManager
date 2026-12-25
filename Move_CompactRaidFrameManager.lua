@@ -682,14 +682,18 @@ MoveRM_SyncMoveBox = function()
 	-- stay covered while moving -- move mode is a transient gesture, and
 	-- the window close exits it.
 	MoveRM_moveInput:ClearAllPoints();
-	local strip = manager.toggleButton or manager.toggleButtonBack or manager.toggleButtonForward;
-	-- the manager-shown check is the whole gate: the game always shows
-	-- exactly one strip with the manager (Collapse/Expand swap them)
+	local strip = manager.toggleButton
+		or (manager.toggleButtonBack and manager.toggleButtonBack:IsShown() and manager.toggleButtonBack)
+		or (manager.toggleButtonForward and manager.toggleButtonForward:IsShown() and manager.toggleButtonForward);
+	-- Pin all four edges independently (TOP/BOTTOM/LEFT on manager, RIGHT on
+	-- strip's LEFT): using TOPRIGHT/BOTTOMRIGHT on strip would collapse the
+	-- input height to the toggle button's 35-64 px instead of covering the
+	-- manager's full 140-359 px panel.
 	if strip and manager:IsShown() then
-		MoveRM_moveInput:SetPoint("TOPLEFT", manager, "TOPLEFT", 0, 0);
-		MoveRM_moveInput:SetPoint("BOTTOMLEFT", manager, "BOTTOMLEFT", 0, 0);
-		MoveRM_moveInput:SetPoint("TOPRIGHT", strip, "TOPLEFT", 0, 0);
-		MoveRM_moveInput:SetPoint("BOTTOMRIGHT", strip, "BOTTOMLEFT", 0, 0);
+		MoveRM_moveInput:SetPoint("TOP", manager, "TOP", 0, 0);
+		MoveRM_moveInput:SetPoint("BOTTOM", manager, "BOTTOM", 0, 0);
+		MoveRM_moveInput:SetPoint("LEFT", manager, "LEFT", 0, 0);
+		MoveRM_moveInput:SetPoint("RIGHT", strip, "LEFT", 0, 0);
 	else
 		-- solo (or stripped of toggles): no clickable strip to protect,
 		-- so the input is simply the box rect, anchored to our own box
@@ -1199,11 +1203,19 @@ local function MoveRM_InstallHooks()
 	-- against body-or-strip. The strip gets its own Enter/Leave pair: it is
 	-- a child, so hovering it fires the manager's Leave while the cursor is
 	-- still on the visible area.
-	manager:HookScript("OnShow", function() MoveRM_ApplyFade(); end);
+	manager:HookScript("OnShow", function()
+		MoveRM_ApplyFade();
+		if MoveRM_moveModeOn then
+			MoveRM_SyncMoveBox();
+		end
+	end);
 	manager:HookScript("OnHide", function()
 		if MoveRM_moveDragging then
 			MoveRM_moveDragging = false;
 			MoveRM_DetachDrag();
+		end
+		if MoveRM_moveModeOn then
+			MoveRM_SyncMoveBox();
 		end
 	end);
 	manager:HookScript("OnEnter", function() MoveRM_ApplyFade(true); end);

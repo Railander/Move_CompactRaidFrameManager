@@ -1,6 +1,6 @@
 # Move Raid Manager Changelog
 
-## Unreleased
+## v2.3.9
 
 - Fixed: the move-mode drag overlay now updates immediately if the raid manager shows or hides outside a group roster change, and always spans the full panel height instead of shrinking to the toggle button's height.
 
